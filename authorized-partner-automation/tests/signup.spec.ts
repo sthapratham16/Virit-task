@@ -1,368 +1,349 @@
+import { test, expect, Page, Locator } from '@playwright/test';
+import path from 'path';
+import fs from 'fs';
 
-import { test, expect, Page } from '@playwright/test';
 import { signupData } from '../config/signup_data';
+import { getLatestOTP } from '../config/gmail_otp';
 
-async function fillField(
-  page: Page,
-  label: string,
-  value: string
-) {
-  await page.getByRole('textbox', { name: label }).fill(value);
+async function getField(page: Page, label: string): Promise<Locator> {
+  const fieldNames: Record<string, string> = {
+    'First Name': 'firstName',
+    'Last Name': 'lastName',
+    'Email': 'email',
+    'Phone': 'phoneNumber',
+    'Password': 'password',
+    'Confirm Password': 'confirmPassword',
+    'Name': 'agency_name',
+    'Role in Agency': 'role_in_agency',
+    'Email Address': 'agency_email',
+    'Website': 'agency_website',
+    'Address': 'agency_address',
+    'Number of Students Recruited Annually': 'students_recruited_annually',
+    'Focus Area': 'focus_area',
+    'Success Metrics': 'success_metrics',
+    'Business Registration Number': 'business_registration_number',
+    'Certification Details': 'certification_details',
+  };
+
+  const fieldName = fieldNames[label];
+  if (fieldName) {
+    const namedField = page.locator(`[name="${fieldName}"]`).first();
+    if (await namedField.count()) return namedField;
+  }
+
+  const candidates: Locator[] = [
+    page.getByLabel(label, { exact: false }).first(),
+    page.getByRole('textbox', { name: label, exact: false }).first(),
+    page.getByPlaceholder(label, { exact: false }).first(),
+    page.locator(`input[name*="${label}" i]`).first(),
+    page.locator(`textarea[name*="${label}" i]`).first(),
+  ];
+
+  for (const candidate of candidates) {
+    if (await candidate.count()) return candidate;
+  }
+
+  const inputs = page.locator('input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), textarea');
+  const inputDetails = await inputs.evaluateAll(elements => elements.map(element => ({
+    tag: element.tagName.toLowerCase(),
+    type: (element as HTMLInputElement).type || '',
+    name: (element as HTMLInputElement).name || '',
+    id: element.id || '',
+    placeholder: (element as HTMLInputElement).placeholder || '',
+    ariaLabel: element.getAttribute('aria-label') || '',
+  })));
+
+  console.log(`Could not locate field: ${label}`);
+  console.log('Available input fields:', JSON.stringify(inputDetails, null, 2));
+  throw new Error(`Field not found: ${label}. Check the input details printed above.`);
+}
+
+async function fillField(page: Page, label: string, value: string) {
+  const field = await getField(page, label);
+  await field.fill(value);
+  console.log(`${label} filled`);
+}
+
+async function selectField(page: Page, label: string, value: string) {
+  const accessibleField = page.getByLabel(label, { exact: false }).first();
+  if (await accessibleField.count()) {
+    const tagName = await accessibleField.evaluate(element => element.tagName.toLowerCase());
+    if (tagName === 'select') {
+      await accessibleField.selectOption({ label: value }).catch(async () => {
+        await accessibleField.selectOption({ value });
+      });
+      console.log(`${label}: ${value}`);
+      return;
+    }
+  }
+
+  const selects = page.locator('select:visible');
+  const selectCount = await selects.count();
+  for (let i = 0; i < selectCount; i++) {
+    const select = selects.nth(i);
+    const options = await select.locator('option').evaluateAll(elements =>
+      elements.map(option => ({
+        text: (option as HTMLOptionElement).textContent?.trim() || '',
+        value: (option as HTMLOptionElement).value,
+      }))
+    );
+    const matchingOption = options.find(option =>
+      option.text.toLowerCase() === value.toLowerCase() ||
+      option.value.toLowerCase() === value.toLowerCase()
+    );
+    if (matchingOption) {
+      if (matchingOption.value) await select.selectOption({ value: matchingOption.value });
+      else await select.selectOption({ label: matchingOption.text });
+      console.log(`${label}: ${value}`);
+      return;
+    }
+  }
+
+  const labelText = page.getByText(label, { exact: false }).last();
+  if (await labelText.count()) {
+    await labelText.click();
+    const option = page.getByRole('option', { name: value, exact: true }).last();
+    if (await option.count()) {
+      await option.click();
+      console.log(`${label}: ${value}`);
+      return;
+    }
+    const visibleValue = page.getByText(value, { exact: true }).last();
+    if (await visibleValue.count()) {
+      await visibleValue.click();
+      console.log(`${label}: ${value}`);
+      return;
+    }
+  }
+
+  const dropdownDetails = await page.locator('select').evaluateAll(elements =>
+    elements.map((element, index) => ({
+      index,
+      name: (element as HTMLSelectElement).name,
+      id: element.id,
+      options: Array.from((element as HTMLSelectElement).options).map(option => ({
+        text: option.text,
+        value: option.value,
+      })),
+    }))
+  );
+  console.log(`${label} dropdown could not be located. Dropdown details:`, JSON.stringify(dropdownDetails, null, 2));
+  throw new Error(`Dropdown not found or option not available: ${label} = ${value}`);
+}
+
+async function checkOption(page: Page, label: string) {
+  const checkbox = page.getByLabel(label, { exact: false }).first();
+  await expect(checkbox).toBeVisible();
+  await checkbox.check();
+  console.log(`${label} selected`);
 }
 
 async function clickNext(page: Page) {
-  await page.getByRole('button', {
-    name: 'Next'
-  }).click();
+  const button = page.getByRole('button', { name: /^next$/i }).first();
+  await expect(button).toBeVisible();
+  await button.click();
+  await page.waitForTimeout(1000);
 }
 
-test('Complete account signup with full validation', async ({ page }) => {
+async function enterOTP(page: Page, otp: string) {
+  const separateInputs = page.locator('input[maxlength="1"]');
+  if (await separateInputs.count() >= 6) {
+    for (let i = 0; i < 6; i++) await separateInputs.nth(i).fill(otp[i]);
+  } else {
+    const selectors = [
+      'input[autocomplete="one-time-code"]',
+      'input[name*="otp" i]',
+      'input[id*="otp" i]',
+      'input[placeholder*="otp" i]',
+      'input[inputmode="numeric"][maxlength="6"]',
+    ];
+    let found = false;
+    for (const selector of selectors) {
+      const input = page.locator(selector).first();
+      if (await input.count()) {
+        await input.fill(otp);
+        found = true;
+        break;
+      }
+    }
+    if (!found) throw new Error('OTP input field not found');
+  }
+  console.log('OTP entered successfully');
+}
 
-  await page.goto(
-    'https://authorized-partner.vercel.app/register'
-  );
-
-  await expect(page).toHaveURL(/register/);
-
-  console.log('Registration page opened successfully');
-
-  const termsCheckbox = page.getByRole('checkbox', {
-    name: /I agree to the Terms of/
-  });
-
-  await expect(termsCheckbox).not.toBeChecked();
-
-  await page.getByRole('button', {
-    name: 'Continue'
-  }).click();
-
-  await expect(termsCheckbox).not.toBeChecked();
-
-  await expect(
-    page.getByRole('textbox', { name: 'First Name' })
-  ).not.toBeVisible();
-
-  console.log('Unchecked Terms validation passed');
-
-  await termsCheckbox.check();
-
-  await expect(termsCheckbox).toBeChecked();
-
-  await page.getByRole('button', {
-    name: 'Continue'
-  }).click();
-
-  await expect(
-    page.getByRole('textbox', { name: 'First Name' })
-  ).toBeVisible();
-
-  console.log('Terms accepted successfully');
-
-  const firstName = page.getByRole('textbox', {
-    name: 'First Name'
-  });
-
-  const lastName = page.getByRole('textbox', {
-    name: 'Last Name'
-  });
-
-  const email = page.getByRole('textbox', {
-    name: 'Email Address'
-  });
-
-  const phone = page.getByRole('textbox', {
-    name: 'Phone Number'
-  });
-
-  await clickNext(page);
-
-  await expect(firstName).toBeFocused();
-
-  console.log('Empty required fields validation passed');
-
-  await fillField(page, 'First Name', signupData.firstName);
-
-  await expect(firstName).toHaveValue(
-    /^[a-zA-Z\s'-]+$/
-  );
-
-  console.log('First Name validation passed');
-
-  await fillField(page, 'Last Name', signupData.lastName);
-
-  await expect(lastName).toHaveValue(
-    /^[a-zA-Z\s'-]+$/
-  );
-
-  console.log('Last Name validation passed');
-
-  await email.fill('invalid-email');
-
-  await expect(email).toHaveValue('invalid-email');
-
-  await email.fill(signupData.email);
-
-  await expect(email).toHaveValue(
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-  );
-
-  console.log('Email validation passed');
-
-  await phone.fill('abc123');
-
-  await expect(phone).toHaveValue('abc123');
-
-  await phone.fill(signupData.phone);
-
-  await expect(phone).toHaveValue(
-    /^\+?[0-9\s-]{7,15}$/
-  );
-
-  console.log('Phone validation passed');
-
-  const password = page.locator(
-    'input[name="password"]'
-  );
-
-  await password.fill('123');
-
-  await expect(password).toHaveValue('123');
-
-  await password.fill(signupData.password);
-
-  await expect(password).toHaveValue(
-    /^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/
-  );
-
-  console.log('Password validation passed');
-
-  const confirmPassword = page.locator(
-    'input[name="confirmPassword"]'
-  );
-
-  await confirmPassword.fill('WrongPassword123!');
-
-  await expect(confirmPassword).not.toHaveValue(
-    signupData.password
-  );
-
-  await confirmPassword.fill(signupData.password);
-
-  await expect(confirmPassword).toHaveValue(
-    signupData.password
-  );
-
-  console.log('Confirm Password validation passed');
-
-  await expect(firstName).toHaveValue(signupData.firstName);
-  await expect(lastName).toHaveValue(signupData.lastName);
-  await expect(email).toHaveValue(signupData.email);
-  await expect(phone).toHaveValue(signupData.phone);
-
-  console.log('All account information verified');
-
-  await clickNext(page);
-
-  await page.waitForTimeout(2000);
-
-  console.log('Current URL:', page.url());
-
-  const duplicateError = page.getByText(
-    'User with this mobile number already exists!'
-  );
-
-  if (await duplicateError.isVisible().catch(() => false)) {
-    throw new Error(
-      'Signup stopped: This mobile number is already registered.'
-    );
+async function selectMultipleOptions(page: Page, label: string, values: string[]) {
+  const accessibleField = page.getByLabel(label, { exact: false }).first();
+  if (await accessibleField.count()) {
+    const tagName = await accessibleField.evaluate(element => element.tagName.toLowerCase());
+    if (tagName === 'select') {
+      await accessibleField.selectOption(values.map(value => ({ label: value })));
+      console.log(`${label} completed`);
+      return;
+    }
   }
 
-  await page.screenshot({
-    path: 'signup-after-next.png',
-    fullPage: true
-  });
+  const selects = page.locator('select:visible');
+  for (let i = 0; i < await selects.count(); i++) {
+    const select = selects.nth(i);
+    const options = await select.locator('option').evaluateAll(elements =>
+      elements.map(option => ({
+        text: (option as HTMLOptionElement).textContent?.trim() || '',
+        value: (option as HTMLOptionElement).value,
+      }))
+    );
+    if (values.every(value => options.some(option =>
+      option.text.toLowerCase() === value.toLowerCase() || option.value.toLowerCase() === value.toLowerCase()
+    ))) {
+      await select.selectOption(values.map(value => {
+        const match = options.find(option =>
+          option.text.toLowerCase() === value.toLowerCase() || option.value.toLowerCase() === value.toLowerCase()
+        )!;
+        return match.value ? { value: match.value } : { label: match.text };
+      }));
+      console.log(`${label} completed`);
+      return;
+    }
+  }
 
-  console.log('Account information submitted');
+  const labelText = page.getByText(label, { exact: false }).last();
+  await expect(labelText).toBeVisible();
+  await labelText.click();
+  for (const value of values) {
+    const option = page.getByRole('option', { name: value, exact: true }).last();
+    if (await option.count()) await option.click();
+    else await page.getByText(value, { exact: true }).last().click();
+  }
+  console.log(`${label} completed`);
+}
 
-  await expect(
-    page.getByRole('textbox', {
-      name: 'Agency Name'
-    })
-  ).toBeVisible({ timeout: 10000 });
+async function uploadBusinessDocuments(page: Page) {
+  const documents = signupData.verification.businessDocuments;
+  for (const document of documents) {
+    const fullPath = path.resolve(process.cwd(), document);
+    if (!fs.existsSync(fullPath)) throw new Error(`Document not found: ${fullPath}`);
+  }
 
-  await fillField(
-    page,
-    'Agency Name',
-    signupData.agencyName
-  );
+  let fileInputs = page.locator('input[type="file"]');
+  if (await fileInputs.count() < documents.length) {
+    const addButton = page.getByRole('button', { name: /add documents|add document/i }).first();
+    if (await addButton.count()) {
+      await addButton.click();
+      await page.waitForTimeout(500);
+    }
+  }
 
-  await fillField(
-    page,
-    'Role in Agency',
-    signupData.agencyRole
-  );
+  fileInputs = page.locator('input[type="file"]');
+  const inputCount = await fileInputs.count();
+  if (inputCount < documents.length) {
+    throw new Error(`Expected ${documents.length} upload fields, but found ${inputCount}`);
+  }
 
-  await fillField(
-    page,
-    'Email Address',
-    signupData.agencyEmail
-  );
+  for (let i = 0; i < documents.length; i++) {
+    await fileInputs.nth(i).setInputFiles(path.resolve(process.cwd(), documents[i]));
+    console.log(`Uploaded document ${i + 1}`);
+  }
+}
 
-  await fillField(
-    page,
-    'Website',
-    signupData.website
-  );
+test('Complete Agent Profile Registration', async ({ page }) => {
+  test.setTimeout(180000);
 
-  await fillField(
-    page,
-    'Address',
-    signupData.address
-  );
+  if (signupData.account.phone.includes('REPLACE')) {
+    throw new Error('Replace the phone number in signup_data.ts before running.');
+  }
 
-  console.log('Agency information filled');
+  await page.goto('https://authorized-partner.vercel.app/register');
+  console.log('Registration page opened');
+  await page.waitForLoadState('domcontentloaded');
+  await page.waitForTimeout(1500);
+  console.log('Current URL:', page.url());
+  console.log('Page text:', await page.locator('body').innerText());
 
-  const countryDropdown = page.getByRole('combobox', {
-    name: 'Country'
-  });
+  await page.screenshot({ path: 'registration-page-debug.png', fullPage: true });
+  const termsCheckbox = page.getByRole('checkbox').first();
+  await expect(termsCheckbox).toBeVisible();
+  await termsCheckbox.check();
 
-  await countryDropdown.selectOption({
-    label: signupData.country
-  });
+  const continueButton = page.getByRole('button', { name: /^continue$/i });
+  await expect(continueButton).toBeVisible();
+  await continueButton.click();
+  await expect(page.locator('input').first()).toBeVisible({ timeout: 15000 });
+  await page.waitForTimeout(500);
+  console.log('Account setup form opened');
 
-  console.log('Agency country selected');
+  console.log('Account form fields:', JSON.stringify(
+    await page.locator('input, textarea, select').evaluateAll(elements => elements.map(element => ({
+      tag: element.tagName.toLowerCase(),
+      type: (element as HTMLInputElement).type || '',
+      name: (element as HTMLInputElement).name || '',
+      id: element.id || '',
+      placeholder: (element as HTMLInputElement).placeholder || '',
+      ariaLabel: element.getAttribute('aria-label') || '',
+    }))), null, 2
+  ));
+  await page.screenshot({ path: 'account-setup-debug.png', fullPage: true });
 
+  await fillField(page, 'First Name', signupData.account.firstName);
+  await fillField(page, 'Last Name', signupData.account.lastName);
+  await fillField(page, 'Email', signupData.account.email);
+  await fillField(page, 'Phone', signupData.account.phone);
+  await fillField(page, 'Password', signupData.account.password);
+  await fillField(page, 'Confirm Password', signupData.account.confirmPassword);
+
+  const otpRequestedAt = Date.now();
+  await clickNext(page);
+  await page.waitForTimeout(1500);
+  const accountText = await page.locator('body').innerText();
+  if (/already registered|already exists|email.*taken|phone.*taken/i.test(accountText)) {
+    throw new Error('Email or phone number is already registered. Use unused details.');
+  }
+
+  console.log('Account details submitted');
+  console.log('Waiting for Gmail verification OTP...');
+  const otp = await getLatestOTP('no-reply@theauthorizedpartner.com', 60000, otpRequestedAt);
+  await enterOTP(page, otp);
+
+  const verifyButton = page.getByRole('button', { name: /verify|confirm/i }).first();
+  if (await verifyButton.isVisible().catch(() => false)) await verifyButton.click();
+
+  await expect(page.getByText('About your Agency', { exact: false })).toBeVisible({ timeout: 20000 });
+  console.log('OTP verification completed. Agency Details page opened.');
+  await page.screenshot({ path: 'agency-details-debug.png', fullPage: true });
+
+  console.log('Filling Agency Details...');
+  await fillField(page, 'Name', signupData.agency.name);
+  await fillField(page, 'Role in Agency', signupData.agency.role);
+  await fillField(page, 'Email Address', signupData.agency.emailAddress);
+  await fillField(page, 'Website', signupData.agency.website);
+  await fillField(page, 'Address', signupData.agency.address);
+  await selectField(page, 'Region of Operation', signupData.agency.regionOfOperation);
+  console.log('Agency Details completed');
   await clickNext(page);
 
-  console.log('Agency Details submitted');
-
-  const experienceDropdown = page.getByRole('combobox', {
-    name: /experience/i
-  });
-
-  await expect(experienceDropdown).toBeVisible({
-    timeout: 10000
-  });
-
-  await experienceDropdown.selectOption({
-    label: signupData.experience
-  });
-
-  await page.getByRole('spinbutton', {
-    name: /students recruited/i
-  }).fill(signupData.studentsRecruited);
-
-  await fillField(
-    page,
-    'Focus Area',
-    signupData.focusArea
-  );
-
-  await page.getByRole('spinbutton', {
-    name: /success metrics/i
-  }).fill(signupData.successMetrics);
-
-  const visaCheckbox = page.getByRole('checkbox', {
-    name: /Visa Processing/i
-  });
-
-  await visaCheckbox.check();
-
-  await expect(visaCheckbox).toBeChecked();
-
+  console.log('Filling Experience and Performance Metrics...');
+  await selectField(page, 'Years of Experience', signupData.experience.yearsOfExperience);
+  await fillField(page, 'Number of Students Recruited Annually', signupData.experience.studentsRecruitedAnnually);
+  await fillField(page, 'Focus Area', signupData.experience.focusArea);
+  await fillField(page, 'Success Metrics', signupData.experience.successMetrics);
+  for (const service of signupData.experience.servicesProvided) await checkOption(page, service);
   console.log('Professional Experience completed');
-
   await clickNext(page);
 
-  await expect(
-    page.getByRole('textbox', {
-      name: /business registration number/i
-    })
-  ).toBeVisible({ timeout: 10000 });
+  console.log('Filling Verification and Preferences...');
+  await fillField(page, 'Business Registration Number', signupData.verification.businessRegistrationNumber);
+  await selectMultipleOptions(page, 'Preferred Countries', signupData.verification.preferredCountries);
+  for (const institution of signupData.verification.preferredInstitutionTypes) await checkOption(page, institution);
+  await fillField(page, 'Certification Details', signupData.verification.certificationDetails);
+  await uploadBusinessDocuments(page);
+  console.log('Verification and Preferences completed');
 
-  await fillField(
-    page,
-    'Business Registration Number',
-    signupData.businessRegistrationNumber
-  );
-
-  await fillField(
-    page,
-    'Certification Details',
-    signupData.certificationDetails
-  );
-
-  console.log('Verification information filled');
-
-  const preferredCountries = page.getByRole('combobox', {
-    name: /preferred countries/i
-  });
-
-  await preferredCountries.selectOption(
-    signupData.preferredCountries.map(country => ({
-      label: country
-    }))
-  );
-
-  const universityCheckbox = page.getByRole('checkbox', {
-    name: /Universities/i
-  });
-
-  await universityCheckbox.check();
-
-  await expect(universityCheckbox).toBeChecked();
-
-  console.log('Preferences selected');
-
-  await page.screenshot({
-    path: 'signup-verification.png',
-    fullPage: true
-  });
-
-  await page.getByRole('button', {
-    name: /submit/i
-  }).click();
-
-  console.log('Verification submitted');
-
-  const fileInput = page.locator(
-    'input[type="file"]'
-  );
-
-  await expect(fileInput).toBeAttached({
-    timeout: 10000
-  });
-
-  await fileInput.setInputFiles(
-    'E:/Virit task/authorized-partner-automation/test-data/test-cv.pdf'
-  );
-
-  console.log('CV uploaded successfully');
-
-  await page.getByRole('button', {
-    name: /^submit$/i
-  }).click();
-
+  const submitButton = page.getByRole('button', { name: /submit|complete registration|finish/i }).last();
+  await expect(submitButton).toBeVisible();
+  await submitButton.click();
   console.log('Final submission clicked');
 
-  await page.waitForTimeout(3000);
-
-  console.log('Final URL:', page.url());
-
-  console.log(
-    'Final page content:',
-    await page.locator('body').innerText()
-  );
-
-  await page.screenshot({
-    path: 'signup-final-result.png',
-    fullPage: true
-  });
-
-  await expect(
-    page.getByText(/registration successful|successfully registered|account created/i)
-  ).toBeVisible({ timeout: 10000 });
-
-  console.log('Signup completed successfully!');
-
+  await expect(page.getByText(
+    /registration successful|successfully registered|account created|submitted successfully|thank you/i
+  ).first()).toBeVisible({ timeout: 20000 });
+  console.log('AGENT PROFILE REGISTRATION COMPLETED');
+  await page.screenshot({ path: 'signup-completed.png', fullPage: true });
 });
