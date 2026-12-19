@@ -1,116 +1,108 @@
 # Authorized Partner Signup Automation
 
-## Project Overview
+## About the Project
 
-This project automates the Authorized Partner registration process using Playwright and TypeScript.
+This project is built to automate the signup process of the Authorized Partner website using Playwright and TypeScript.
 
-The automation covers the following stages:
+The main goal is to reduce manual work and test whether the complete registration process works correctly. The automation handles the registration form, email OTP verification, agency information, professional experience, and document uploads.
 
-1. Terms and Conditions acceptance
-2. Account registration
-3. Email OTP verification using Gmail API
-4. Agency Details
-5. Professional Experience
-6. Verification and Preferences
-7. Business document uploads
-8. Final registration submission
+The script covers the following steps:
 
-## Technologies Used
+1. Accept Terms and Conditions.
+2. Fill in the account registration details.
+3. Verify the email using an OTP received through Gmail.
+4. Enter agency details.
+5. Fill in professional experience and performance information.
+6. Complete verification and preference details.
+7. Upload the required business documents.
+8. Submit the registration form.
 
-- Language: TypeScript
-- Automation Framework: Playwright
-- Runtime: Node.js
-- Email Verification: Gmail API
-- Test Runner: Playwright Test
+## Tools and Technologies
 
-## Prerequisites
+I used the following tools and technologies for this project:
 
-Install the following before running the project:
+- **TypeScript** – For writing the automation script.
+- **Playwright** – For browser automation and testing.
+- **Node.js** – To run the project.
+- **Gmail API** – To retrieve the email verification OTP automatically.
+- **Playwright Test** – To execute and manage the test cases.
+
+## Requirements
+
+Before running this project, make sure you have installed:
 
 - Node.js and npm
-- Visual Studio Code (recommended)
+- Visual Studio Code (or any code editor)
 - Google Cloud project with Gmail API enabled
-- Gmail OAuth credentials configured for OTP retrieval
+- Gmail OAuth credentials for accessing the verification email
 
-## Installation
+## Project Setup
 
-Clone the repository:
+First, clone the repository from GitHub:
 
-```bash
 git clone YOUR_GITHUB_REPOSITORY_URL
 cd authorized-partner-automation
-```
 
-Install dependencies:
+Install the project dependencies:
 
-```bash
 npm install
-```
 
-Install Playwright browsers:
+Install the required Playwright browsers:
 
-```bash
 npx playwright install
-```
+
 
 ## Configuration
 
-1. Configure your signup test data in `config/signup_data.ts`.
-2. Add your Gmail OAuth credentials locally.
-3. Authenticate your Gmail account using the provided authentication script.
-4. Ensure the required business documents are available in the `test-data/` folder.
-5. Never commit OAuth credentials, access tokens, refresh tokens, or real passwords to GitHub.
+Before running the script, some configurations need to be completed.
 
-Required local files may include:
+1. Update the registration details in `config/signup_data.ts`.
+2. Set up Gmail API access using Google Cloud.
+3. Add the Gmail OAuth credentials to the project locally.
+4. Run the authentication script to connect the Gmail account.
+5. Make sure the required documents are available inside the `test-data` folder.
 
-- `credentials.json`
-- `token.json`
+The Gmail credentials and generated token files are required for automatic OTP retrieval. These files are kept locally and should not be uploaded to GitHub.
 
-These files must remain private and be excluded through `.gitignore`.
+## How to Run
 
-## Running the Automation
+To run the signup automation with the browser visible:
 
-Run the signup test with a visible browser:
+npx playwright test tests/signup_automation_script.ts --headed
 
-```bash
-npx playwright test tests/signup.spec.ts --headed
-```
+To run the test in headless mode:
 
-Run in headless mode:
+npx playwright test tests/signup_automation.spec.ts
 
-```bash
-npx playwright test tests/signup.spec.ts
-```
 
-Run with Playwright's HTML report:
+To generate and view the Playwright HTML test report:
 
-```bash
 npx playwright test tests/signup.spec.ts --reporter=html
 npx playwright show-report
-```
+
 
 ## Test Data
 
-The test uses configurable account, agency, experience, and verification details.
+The registration information is maintained separately in `config/signup_data.ts`, so it can be changed without modifying the main automation script.
 
-Use test accounts and sample documents only. Do not publish actual passwords, OAuth tokens, or private account information.
+The test uses sample agency information and business documents for registration. A valid test email account is also required because the script retrieves the OTP from Gmail during registration.
 
-## Test Results
-
-Test execution reports and screenshots are generated during test execution.
-
-The final test report should reflect the actual test result. Do not describe the registration as successful unless the complete signup flow has passed.
-
-## Project Structure
+## Project Folder Structure
 
 ```text
 authorized-partner-automation/
+│
 ├── config/
 │   ├── signup_data.ts
 │   └── gmail_otp.ts
+│
 ├── tests/
 │   └── signup.spec.ts
+│
 ├── test-data/
+│   ├── company-registration.pdf
+│   └── education-certificates.pdf
+│
 ├── README.md
 ├── package.json
 ├── package-lock.json
@@ -118,6 +110,10 @@ authorized-partner-automation/
 └── .gitignore
 ```
 
+## Test Results
+
+The automation prints the execution progress in the terminal. Playwright also generates test results, screenshots, and an HTML report that can be used to check whether the registration process passed or failed.
+
 ## Author
 
-Pratham Shrestha
+**Pratham Shrestha**
