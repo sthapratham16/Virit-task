@@ -87,33 +87,6 @@ The registration information is maintained separately in `config/signup_data.ts`
 
 The test uses sample agency information and business documents for registration. A valid test email account is also required because the script retrieves the OTP from Gmail during registration.
 
-## Project Folder Structure
+ 
 
-```text
-authorized-partner-automation/
-│
-├── config/
-│   ├── signup_data.ts
-│   └── gmail_otp.ts
-│
-├── tests/
-│   └── signup.spec.ts
-│
-├── test-data/
-│   ├── company-registration.pdf
-│   └── education-certificates.pdf
-│
-├── README.md
-├── package.json
-├── package-lock.json
-├── playwright.config.ts
-└── .gitignore
-```
 
-## Test Results
-
-The automation prints the execution progress in the terminal. Playwright also generates test results, screenshots, and an HTML report that can be used to check whether the registration process passed or failed.
-
-## Author
-
-**Pratham Shrestha**
